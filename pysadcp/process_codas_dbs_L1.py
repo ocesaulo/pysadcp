@@ -52,6 +52,7 @@ class RunParams:
         self.rts = rts  # max radious of a point time series in km
         self.st_spd = st_spd  # allowed ship speeds in a point time series (m/s)
         self.dbslist = load_dbs_list(dbs_list)
+        self.out_nc = out_nc
 
         print("\nThere are", len(self.dbslist), " dbs to process\n")
 
