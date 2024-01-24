@@ -43,16 +43,17 @@ class RunParams:
           various run parameters and quality flags
     """
 
-    def __init__(self, dbs_list, out_dir, out_fname=None, out_nc=True,
+    def __init__(self, dbs_list, out_dir, out_fname=None, out_nc=True, in_nc=False,
                  mas=3., tst=2., mtl=50., lts=6., rts=.2, st_spd=.5):
         self.mas = mas  # minimum average ship speed during segment in m/s
         self.tst = tst  # tolarated stop time in hrs (longer will be split)
         self.mtl = mtl  # minimum segment/transect length in km
         self.lts = lts  # minimum length of a point time series in hrs
         self.rts = rts  # max radious of a point time series in km
-        self.st_spd = st_spd  # allowed ship speeds in a point time series (m/s)
-        self.dbslist = load_dbs_list(dbs_list)
+        self.st_spd = st_spd  # allowed max ship speeds in a point time series (m/s)
+        self.dbslist = load_dbs_list(dbs_list, in_nc)
         self.out_nc = out_nc
+        self.in_nc = in_nc
 
         print("\nThere are", len(self.dbslist), " dbs to process\n")
 
@@ -73,7 +74,7 @@ class RunParams:
         self.output_files_ids = prep_out_dir(out_dir, out_fname, out_nc)
 
 
-def load_dbs_list(dbs_list):
+def load_dbs_list(dbs_list, in_nc):
     '''
         Reads a string input with path(s) to CODAS databases or list/arrays of
         paths to dbs. For netCDF files (long) the paths must contain the
@@ -92,7 +93,7 @@ def load_dbs_list(dbs_list):
                 if len(fnmatch.filter(filenames, '*dir.blk')) > 0:
                     for filename in fnmatch.filter(filenames, '*dir.blk'):
                         dbslist.append(os.path.join(root, filename[:-7]))
-                elif len(fnmatch.filter(filenames, '*long.nc')) > 0:
+                elif len(fnmatch.filter(filenames, '*long.nc')) > 0 and in_nc:
                     for filename in fnmatch.filter(filenames, '*long.nc'):
                         dbslist.append(os.path.join(root, filename))
             return dbslist
@@ -159,7 +160,7 @@ def save_lut(output_file_id, lut):
 def read_codas_db_wrap(db):
     if db[-2:].lower() == 'nc':
         # log.info('trying netCDF file %s' % (db))
-        data = get_netCDF_data(fname)
+        data = get_netCDF_data(db)
         # log.info('netCDF: success')
         # success = True
         return data
@@ -238,123 +239,124 @@ def find_stations_restarts(data, mas, tst, lts, rts, st_spd):
     short stops os slow downs can be ignored.
 
     Stations are when the ship is at a speed lower than a different
-    threshold than for stations; then computations follow to ensure only
-    positions within a radius and without too long of breaks
+    threshold than for transects; then computations follow to ensure only
+    positions within a radius and without too long of breaks are ketp
 
     """
     svel = data.spd  # ship speed timeseries, need to ensure nav masks are same
-    gids = svel > mas
+    gids = svel.filled(np.nan) > mas
 
-    dtp = np.diff(data.dday[gids])  # time intervals when moving
-
-    breaks = np.where(dtp > tst / 24.)[0]  # indices of start/end times of stop
-    dts = round(np.ma.median(dtp) * 3600. * 24)
-
-    restarts = np.empty_like(breaks)
-    for n, idx in enumerate(breaks):
-        if len(svel[gids][idx + 1:].compressed()) != 0:
-            restarts[n] = np.where(svel[gids] ==
-                                   svel[gids][idx + 1:].compressed()[0])[0][0]
-        else:
-            restarts[n] = len(svel[gids]) - 1
-    breaks = np.sort(np.concatenate((breaks, restarts)))
-
-    print("\nnumber of stops is ", len(breaks))
-
-    if len(svel[gids]) == 0 or np.all(data.spd.mask):
+    if len(svel[gids]) <= 1 or np.all(data.spd.mask):
         print("No transects to be found here")
         g_dists = np.array([])
         c = None
         dts = round(np.ma.median(np.diff(data.dday)) * 3600. * 24)
-    elif len(breaks) != 0:
-        # time and position of break points:
-        bdday = data.dday[gids][breaks]
-        blon = data.lon[gids][breaks]
-        blat = data.lat[gids][breaks]
-
-        # first working index:
-        if np.ma.is_masked(data.lon):
-            ind0 = np.where(~data.lon.mask)[0][0]
-        else:
-            ind0 = 0
-
-        # get geo distance between the breakpoints:
-        g_dists = np.ma.hstack((1e-3 * great_circle_distance(data.lon[ind0],
-                                data.lat[ind0], blon[0], blat[0]),
-                                1e-3 * great_circle_distance(blon[:-1],
-                                blat[:-1], blon[1:], blat[1:]),
-                                1e-3 * great_circle_distance(blon[-1],
-                                blat[-1], data.lon[-1], data.lat[-1])))
-
-        # get the indices of the original data where the break starts and ends:
-        c = np.empty((g_dists.size + 1,), dtype=int)
-        c[0], c[-1] = ind0, len(svel)-1
-        for n in range(0, len(bdday)):
-            c[n+1] = np.where(data.dday == bdday[n])[0][0]  # ought to add + 1?
     else:
-        tmk = np.ma.masked_where(svel[gids].mask, data.dday[gids])
-        bd = tmk.compressed()[0] - data.dday[0]
-        be = data.dday[-1] - tmk.compressed()[-1]
-        if bd > 0 and be > 0:
-            # bslice = slice(np.where(data.dday == tmk.compressed()[0])[0][0],
-            #                np.where(data.dday == tmk.compressed()[-1])[0][0])
-            bslice = np.where(np.logical_or(data.dday == tmk.compressed()[0],
-                                            data.dday == tmk.compressed()[-1]))[0]
-            blat = data.lat[bslice]
-            blon = data.lon[bslice]
-            bdday = data.dday[bslice]
+        dtp = np.diff(data.dday[gids])  # time intervals when moving
 
-            g_dists = np.hstack((1e-3 * great_circle_distance(data.lon[0],
-                                data.lat[0], blon[0], blat[0]),
-                                1e-3*great_circle_distance(blon[:-1],
-                                                           blat[:-1], blon[1:],
-                                                           blat[1:]),
-                                1e-3 * great_circle_distance(blon[-1],
-                                                             blat[-1],
-                                                             data.lon[-1],
-                                                             data.lat[-1])))
+        breaks = np.where(dtp > tst / 24.)[0]  # indices of start/end times of stop
+        dts = round(np.ma.median(dtp) * 3600. * 24)
 
-            # get the indices of the original data
+        restarts = np.empty_like(breaks)
+        for n, idx in enumerate(breaks):
+            if len(svel[gids][idx + 1:].compressed()) != 0:
+                restarts[n] = np.where(svel[gids] ==
+                                       svel[gids][idx + 1:].compressed()[0])[0][0]
+            else:
+                restarts[n] = len(svel[gids]) - 1
+        breaks = np.sort(np.concatenate((breaks, restarts)))
+
+        print("\nnumber of stops is ", len(breaks))
+
+        if len(breaks) != 0:
+            # time and position of break points:
+            bdday = data.dday[gids][breaks]
+            blon = data.lon[gids][breaks]
+            blat = data.lat[gids][breaks]
+
+            # first working index:
+            if np.ma.is_masked(data.lon):
+                ind0 = np.where(~data.lon.mask)[0][0]
+            else:
+                ind0 = 0
+
+            # get geo distance between the breakpoints:
+            g_dists = np.ma.hstack((1e-3 * great_circle_distance(data.lon[ind0],
+                                    data.lat[ind0], blon[0], blat[0]),
+                                    1e-3 * great_circle_distance(blon[:-1],
+                                    blat[:-1], blon[1:], blat[1:]),
+                                    1e-3 * great_circle_distance(blon[-1],
+                                    blat[-1], data.lon[-1], data.lat[-1])))
+
+            # get the indices of the original data where the break starts and ends:
             c = np.empty((g_dists.size + 1,), dtype=int)
-            c[0], c[-1] = 0, len(svel)-1
+            c[0], c[-1] = ind0, len(svel)-1
             for n in range(0, len(bdday)):
-                c[n+1] = np.where(data.dday == bdday[n])[0][0]
-        elif bd > 0 and be == 0:
-            b1 = np.where(data.dday == tmk.compressed()[0])[0][0]
-            blat = data.lat[b1]
-            blon = data.lon[b1]
-            bdday = data.dday[b1]
-
-            g_dists = np.hstack((1e-3 * great_circle_distance(data.lon[0],
-                                data.lat[0], blon, blat),
-                                1e-3 * great_circle_distance(blon, blat,
-                                                             data.lon[-1],
-                                                             data.lat[-1])))
-            c = np.empty((g_dists.size + 1,), dtype=int)
-            c[0], c[1], c[-1] = 0, b1, len(svel) - 1
-        elif bd == 0 and be > 0:
-            b1 = np.where(data.dday == tmk.compressed()[-1])[0][0]
-            blat = data.lat[b1]
-            blon = data.lon[b1]
-            bdday = data.dday[b1]
-
-            g_dists = np.hstack((1e-3 * great_circle_distance(data.lon[0],
-                                data.lat[0], blon, blat),
-                                1e-3 * great_circle_distance(blon, blat,
-                                                             data.lon[-1],
-                                                             data.lat[-1])))
-            c = np.empty((g_dists.size + 1,), dtype=int)
-            c[0], c[1], c[-1] = 0, b1, -1
+                c[n+1] = np.where(data.dday == bdday[n])[0][0]  # ought to add + 1?
         else:
-            g_dists = np.array((1e-3 * great_circle_distance(data.lon[0],
-                                                             data.lat[0],
-                                                             data.lon[-1],
-                                                             data.lat[-1]), ))
-            c = np.empty((g_dists.size + 1,), dtype=int)
-            c[0], c[-1] = 0, len(svel) - 1
+            tmk = np.ma.masked_where(svel[gids].mask, data.dday[gids])
+            bd = tmk.compressed()[0] - data.dday[0]
+            be = data.dday[-1] - tmk.compressed()[-1]
+            if bd > 0 and be > 0:
+                # bslice = slice(np.where(data.dday == tmk.compressed()[0])[0][0],
+                #                np.where(data.dday == tmk.compressed()[-1])[0][0])
+                bslice = np.where(np.logical_or(data.dday == tmk.compressed()[0],
+                                                data.dday == tmk.compressed()[-1]))[0]
+                blat = data.lat[bslice]
+                blon = data.lon[bslice]
+                bdday = data.dday[bslice]
+
+                g_dists = np.hstack((1e-3 * great_circle_distance(data.lon[0],
+                                    data.lat[0], blon[0], blat[0]),
+                                    1e-3*great_circle_distance(blon[:-1],
+                                                               blat[:-1], blon[1:],
+                                                               blat[1:]),
+                                    1e-3 * great_circle_distance(blon[-1],
+                                                                 blat[-1],
+                                                                 data.lon[-1],
+                                                                 data.lat[-1])))
+
+                # get the indices of the original data
+                c = np.empty((g_dists.size + 1,), dtype=int)
+                c[0], c[-1] = 0, len(svel)-1
+                for n in range(0, len(bdday)):
+                    c[n+1] = np.where(data.dday == bdday[n])[0][0]
+            elif bd > 0 and be == 0:
+                b1 = np.where(data.dday == tmk.compressed()[0])[0][0]
+                blat = data.lat[b1]
+                blon = data.lon[b1]
+                bdday = data.dday[b1]
+
+                g_dists = np.hstack((1e-3 * great_circle_distance(data.lon[0],
+                                    data.lat[0], blon, blat),
+                                    1e-3 * great_circle_distance(blon, blat,
+                                                                 data.lon[-1],
+                                                                 data.lat[-1])))
+                c = np.empty((g_dists.size + 1,), dtype=int)
+                c[0], c[1], c[-1] = 0, b1, len(svel) - 1
+            elif bd == 0 and be > 0:
+                b1 = np.where(data.dday == tmk.compressed()[-1])[0][0]
+                blat = data.lat[b1]
+                blon = data.lon[b1]
+                bdday = data.dday[b1]
+
+                g_dists = np.hstack((1e-3 * great_circle_distance(data.lon[0],
+                                    data.lat[0], blon, blat),
+                                    1e-3 * great_circle_distance(blon, blat,
+                                                                 data.lon[-1],
+                                                                 data.lat[-1])))
+                c = np.empty((g_dists.size + 1,), dtype=int)
+                c[0], c[1], c[-1] = 0, b1, -1
+            else:
+                g_dists = np.array((1e-3 * great_circle_distance(data.lon[0],
+                                                                 data.lat[0],
+                                                                 data.lon[-1],
+                                                                 data.lat[-1]), ))
+                c = np.empty((g_dists.size + 1,), dtype=int)
+                c[0], c[-1] = 0, len(svel) - 1
 
     # time series processing:
-    gids = svel > st_spd
+    gids = svel.filled(np.nan) > st_spd
     dto = np.diff(data.dday[~gids])  # time intervals when stopping
     # mov = np.where(dto > (1.02 * dts / 3600. / 24))[0]  # iterative points??
     mov = np.where(dto > (1. / 24))[0] + 1  # iterative points??
@@ -516,14 +518,14 @@ def eval_proc_transects(data, g_dists, c, nsegs, dts, mtl, mas, cruise_id,
 
 def eval_proc_timeseries(data, ts_len, tinds, nts, dts, lts, rts, cruise_id,
                          instru_id, vessel_id, sac_id, ts_lut, meta, d):
-    gndp = int(round(lts / dts) * .9)
+    gndp = int(round(lts * 3600. / dts) * .9)
     counter = 0
     for n in range(0, nts):
         ndp = np.ma.count(data.spd[tinds[n]])  # num of valid nav pts
-        if ndp < int(lts / (dts * 3600.)):
-            print('Not enough points in this series, skipping to the next')
+        if ndp < gndp:
+            print('Not enough valid points in this series, skipping to the next')
         else:
-            if (ts_len[n] * 24 >= lts and ndp >= gndp):
+            if ts_len[n] * 24 >= lts:
                 # addtional tests must be made to know if its worth saving data
                 a_spd = np.ma.median(data.spd[tinds[n]])
                 lons = data["lon"][tinds[n]]
