@@ -13,7 +13,7 @@ from scipy.ndimage import filters
 from scipy.interpolate import interp1d
 from pycurrents.system import Bunch
 from pycurrents.data.navcalc import (great_circle_distance, diffxy_from_lonlat)
-from pysacp.pysadcp import translate_inst_str
+from pysadcp.pysadcp import translate_inst_str
 # from pycurrents.file import npzfile
 
 
@@ -24,21 +24,19 @@ slen = 500.
 gp_tol = 10  # max small gap percent tolerated
 gs_tol = 20.  # max gap size in km tolerated
 
+gs_tol_orig = gs_tol
+bad_val_flag = 1e20
+
 # domain specifications (for reductions):
-lsl, rsl = -155., -90.
-tsl, bsl = 25., 5.
+lsl, rsl = -125., -70.
+tsl, bsl = -5., -25.
 
 # define target depths:
-dois = [15., 29., 45., 62, 125., 240., 350., 500., 1000.]  # depths of interest
-tdep_tol = [4., 8., 8., 8., 16., 16., 32., 32., 32.]  # ought to be a function of sonar; used in determining depth bin
+dois = [15., 29., 45., 62., 95., 125., 180., 215., 240., 300., 360., 420., 500., 600., 750., 1000.]  # depths of interest
+tdep_tol = [4., 8., 8., 8., 8., 8., 16., 16., 16., 16., 32., 32., 32., 32., 32., 32.]  # ought to be a function of sonar; used in determining depth bin
 
 tp = 33  # in hrs; running filter window length for uship/vship smoothing
 # binavg = True
-# nbas = [1, 1, 1, 1, 3, 3, 5, 7, 9]  # ideally also done by sonar freq; give layer
-nbas = [1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3]
-
-out_dir = './data/proc_adcp/proc_seg_stacks/'
-out_stack_filename_hdr = "stacks_global_z"
 
 
 class TransectsDB:
@@ -294,6 +292,10 @@ def find_large_gaps_and_clip(flut, idxs, didx, adep, dcover, nngaps,
                              ngap_max):
 
     large_gaps = ngap_max > gs_tol
+    n_large_gaps = np.count_nonzero(large_gaps)
+    print("Number of large gaps: ", n_large_gaps)
+    if n_large_gaps == 0:
+        return flut, idxs, didx, adep, dcover, nngaps, ngap_max
 
     nflut = flut[large_gaps]
     nidxs = idxs[large_gaps]
@@ -371,10 +373,19 @@ def find_large_gaps_and_clip(flut, idxs, didx, adep, dcover, nngaps,
         if counter > 0:
             print("recovered %s appropriate segments" %counter)
 
-    if np.any(ngap_max <= gs_tol):
+    if np.any(ngap_max <= gs_tol) and len(new_flut) > 0:
         combo_flut = np.concatenate((new_flut, flut[ngap_max <= gs_tol]))
-        combo_idxs = np.concatenate((new_idxs, idxs[ngap_max <= gs_tol]))
-        combo_didx = np.concatenate((new_didx, didx[ngap_max <= gs_tol]))
+        if len(new_idxs) == 1:
+            new_idxs_arr = np.empty((1,), dtype='object')
+            new_didx_arr = np.empty((1,), dtype='object')
+            new_idxs_arr[0] = new_idxs[0]
+            new_didx_arr[0] = new_didx[0]
+            combo_idxs = np.concatenate((new_idxs_arr, idxs[ngap_max <= gs_tol]))
+            combo_didx = np.concatenate((new_didx_arr, didx[ngap_max <= gs_tol]))
+        else:
+            print(len(new_idxs), new_idxs[0].shape, idxs[ngap_max <= gs_tol].shape, idxs[ngap_max <= gs_tol][0].shape)
+            combo_idxs = np.concatenate((new_idxs, idxs[ngap_max <= gs_tol]))
+            combo_didx = np.concatenate((new_didx, didx[ngap_max <= gs_tol]))
         combo_adep = np.concatenate((new_adep, adep[ngap_max <= gs_tol]))
         combo_dcover = np.concatenate((new_dcover, dcover[ngap_max <= gs_tol]))
         combo_ngaps = np.concatenate((new_ngaps, nngaps[ngap_max <= gs_tol]))
@@ -411,6 +422,8 @@ def block_avg(y, x, xi, dl, fac=.7):
     for p in range(0, len(xi)):
         idxs = np.logical_and(x <= xi[p] + dl * fac,
                               x >= xi[p] - dl * fac)
+        if all(idxs == False):
+            print("empty slice for blk avg at ", xi[p])
         yi[p] = y[idxs].mean(axis=0)
     if np.isnan(yi).any():
         yi = np.ma.masked_invalid(yi)
@@ -442,7 +455,7 @@ def get_tran_data(atran, nav_inds, dep_inds=None, nbins=1):
             amp2 = atran['seg_data'].amp2[nav_inds, dep_inds]
             amp3 = atran['seg_data'].amp3[nav_inds, dep_inds]
             amp4 = atran['seg_data'].amp4[nav_inds, dep_inds]
-        elif dep_inds.dtype == np.bool:
+        elif dep_inds.dtype == bool:
             if nbins > 1:
                 u = np.mean(np.ma.reshape(atran['seg_data'].u[dep_inds],
                                           (dep_inds.shape[0], nbins)),
@@ -512,18 +525,44 @@ def to_regular_transect(atransect, nav_inds, dep_inds, nbins, dameth, dlm):
     uship, vship = data_vars[5], data_vars[6]
     dday, dep = data_vars[7], data_vars[8]
 
+    # check masks are consistent:
+    assert np.all(u.mask == v.mask)
+    assert np.all(lon.mask == lat.mask)
+    assert np.all(uship.mask == vship.mask)
+    # assert np.all(uship.mask == lon.mask)
+    if not np.all(uship.mask == lon.mask):
+        print('Weird: uship mask not same as nav')
+
     # deal with gaps via mask interpolation:
-    ui = masked_interp(dday, u[:, None])[:, 0]
-    vi = masked_interp(dday, v[:, None])[:, 0]
-    erri = masked_interp(dday, errs[:, None])[:, 0]
 
-    lati = masked_interp(dday, lat[:, None])[:, 0]
-    loni = masked_interp(dday, lon[:, None])[:, 0]
+    # check if any is all masked:
+    if not u.mask.all():
+        ui = masked_interp(dday, u[:, None])[:, 0]
+        vi = masked_interp(dday, v[:, None])[:, 0]
+    else:
+        print("uv all bad")
+        ui = np.full(u.shape, bad_val_flag)
+        vi = np.full(v.shape, bad_val_flag)
 
-    if np.isscalar(uship.mask) is False:
+    if not errs.mask.all():
+        erri = masked_interp(dday, errs[:, None])[:, 0]
+    else:
+        print("errs all bad")
+        erri = np.full(errs.shape, bad_val_flag)
+
+    if not lon.mask.all():
+        lati = masked_interp(dday, lat[:, None])[:, 0]
+        loni = masked_interp(dday, lon[:, None])[:, 0]
+    else:
+        print("nav all bad")
+        lati = np.full(lat.shape, bad_val_flag)
+        loni = np.full(lon.shape, bad_val_flag)
+
+    if not np.isscalar(uship.mask):
         ushipi = masked_interp(dday, uship[:, None])[:, 0]
         vshipi = masked_interp(dday, vship[:, None])[:, 0]
     else:
+        print("Unexpected scalar mask uvship")
         ushipi = uship
         vshipi = vship
 
@@ -716,7 +755,13 @@ def to_overlaping_segment(rt, overlap):
             us_seg[:, m] = uships[ind[m]:ind[m]+n500]
             vs_seg[:, m] = vships[ind[m]:ind[m]+n500]
 
-    laidx, loidx = lat_seg < 9999., lon_seg < 9999.
+    # laidx, loidx = lat_seg < 9999., lon_seg < 9999.
+    if np.ma.is_masked(lat_seg):
+        assert np.all(lat_seg.mask == lon_seg.mask)
+        laidx, loidx = ~lat_seg.mask, ~lon_seg.mask
+    else:
+        laidx, loidx = lat_seg < bad_val_flag, lon_seg < bad_val_flag
+
     dx, dy = np.ma.empty((n500, len(ind))), np.ma.empty((n500, len(ind)))
     g_dists = np.empty((len(ind),))
     for m in range(0, len(ind)):
@@ -729,8 +774,8 @@ def to_overlaping_segment(rt, overlap):
     dx_int, dy_int = dx.sum(axis=0), dy.sum(axis=0)  # their ratio ~ mean(thetas)
     orient = np.rad2deg(np.arctan(np.abs(dy_int / dx_int)))
     d_skew = np.abs(g_dists - Nr) / Nr  # carefully interpret when padding is active
-    dcover_seg = 1e-3 * np.sqrt(dx_int**2 + dy_int**2)
-    d_skew_r = np.abs(g_dists - dcover_seg) / g_dists
+    dcover_seg = np.sum(1e-3 * np.sqrt(dx**2 + dy**2), axis=0)
+    d_skew_r = np.abs(g_dists - dcover_seg) / g_dists  #
 
     # rotate vel, either use median uship/vship or low pass (for long segs)
     thetas = np.ma.angle(us_seg + 1j*vs_seg)
@@ -743,8 +788,11 @@ def to_overlaping_segment(rt, overlap):
         uship_smo = np.empty((n500, len(ind)))
         vship_smo = np.empty((n500, len(ind)))
         for m in range(0, len(ind)):
-            uship_smo[~laidx.mask[:, m], m] = smooth1d(us_seg[:, m].compressed(), int(tp))
-            vship_smo[~laidx.mask[:, m], m] = smooth1d(vs_seg[:, m].compressed(), int(tp))
+            uship_smo[laidx[:, m], m] = smooth1d(us_seg[:, m].compressed(), int(tp))
+            vship_smo[laidx[:, m], m] = smooth1d(vs_seg[:, m].compressed(), int(tp))
+        # for m in range(0, len(ind)):
+        #     uship_smo[~laidx.mask[:, m], m] = smooth1d(us_seg[:, m].compressed(), int(tp))
+        #     vship_smo[~laidx.mask[:, m], m] = smooth1d(vs_seg[:, m].compressed(), int(tp))
         uship_smo = np.ma.masked_where(lat_seg.mask, uship_smo)
         vship_smo = np.ma.masked_where(lat_seg.mask, vship_smo)
     else:
@@ -761,6 +809,8 @@ def to_overlaping_segment(rt, overlap):
     at_seg_s = (uv * np.ma.exp(-1j * thetas_smo)).real
     xt_seg_s = (uv * np.ma.exp(-1j * thetas_smo)).imag
 
+    assert np.all(xt_seg_m.mask == at_seg_m.mask)
+    assert np.all(xt_seg_s.mask == at_seg_s.mask)
     # Now store in (rewrite) the Bunch:
     sg = Bunch()
     sg.u = u_seg
@@ -889,6 +939,8 @@ def to_stack(proc_segs_list):
         identifier[st:nseg] = n
         st = nseg
 
+    assert np.all(atm_stack.mask == xtm_stack.mask)
+    assert np.all(ats_stack.mask == xts_stack.mask)
     # save in npz:
     dtyp = np.dtype([('sonar', sonars.dtype), ('cruise', cruises.dtype),
                      ('vessel', vessels.dtype), ('sac_id', sacids.dtype),
@@ -927,9 +979,21 @@ def main():
     TODO: improve this main and the initialization, including the loading stage
     to use the netcdf functions and files
     """
-    transects_dbs = np.load('./data/proc/transects_dbs_in_dir_codas_dbs.npz',
+
+    out_dir = './data/proc_adcp/proc_seg_stacks/'
+    out_stack_filename_hdr = "stacks_SETP_nbins3_z"
+
+    # nbas = [1, 1, 1, 1, 3, 3, 5, 7, 9]  # ideally also done by sonar freq; give layer
+    # nbas = [1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+    # nbas = [1,] * len(dois)
+    nbas = [3,] * len(dois)
+
+    transects_dbs = np.load('./data/proc_adcp/transects_EastTropPac_complete.npz',
                             allow_pickle=True,)['seg_dbase']
-    alltran = TransectsDB(transecs_dbs)
+
+    alltran = TransectsDB(transects_dbs)
+    alltran.pre_process(alltran.transects, nbas)
+
     Wlut = np.asarray(alltran.Wlut)
     Dcover = np.asarray(alltran.Dcover)
     Didx = np.asarray(alltran.Didx)
@@ -955,7 +1019,7 @@ def main():
         dcover, ngaps, gapmax = outputs[4], outputs[5], outputs[6]
 
         # pass again on find_large_gaps_and_clip:
-        gs_tol = 15.  # [15., 10., 5.]
+        gs_tol = gs_tol - .25 * gs_tol_orig  # [15., 10., 5.]
         chosen_ones = np.logical_and(ngaps > gp_tol, dcover >= slen)
         # chosen_ones = np.logical_and(gapmax > gs_tol, chosen_ones)
         if np.any(chosen_ones):
@@ -968,9 +1032,14 @@ def main():
                                                gapmax[chosen_ones])
 
             if len(outputs[0]) > 0:
+                print("1st if")
                 new_goods = np.logical_and(outputs[-3] >= slen,
                                            np.round(outputs[-2]) <= gp_tol)
-                flut = np.concatenate((flut[~chosen_ones], outputs[0][new_goods]))
+                ngoods = np.count_nonzero(new_goods)
+                if ngoods > 0:
+                    flut = np.concatenate((flut[~chosen_ones], outputs[0][new_goods]))
+                else:
+                    flut = flut[~chosen_ones]
                 if outputs[1].ndim > 1:
                     dummy1 = np.empty((outputs[1][new_goods].shape[0],), dtype='O')
                     for n, vals in enumerate(outputs[1][new_goods]):
@@ -979,55 +1048,115 @@ def main():
                     dummy2 = np.empty((outputs[2][new_goods].shape[0],), dtype='O')
                     for n, vals in enumerate(outputs[2][new_goods]):
                         dummy2[n] = vals
-                    # dummy2[0] = outputs[2][0, ...]
                     didx = np.concatenate((didx[~chosen_ones], dummy2))
                 else:
-                    idxs = np.concatenate((idxs[~chosen_ones], outputs[1][new_goods]))
-                    didx = np.concatenate((didx[~chosen_ones], outputs[2][new_goods]))
-                adep = np.concatenate((adep[~chosen_ones], outputs[3][new_goods]))
-                dcover = np.concatenate((dcover[~chosen_ones], outputs[4][new_goods]))
-                ngaps = np.concatenate((ngaps[~chosen_ones], outputs[5][new_goods]))
-                gapmax = np.concatenate((gapmax[~chosen_ones], outputs[6][new_goods]))
-
-
-        # and again on the leftovers:
-        gs_tol = 10.  # [15., 10., 5.]
-        chosen_ones = np.logical_and(outputs[5][~new_goods] > gp_tol,
-                                     outputs[4][~new_goods] >= slen)
-        if np.any(chosen_ones):
-            outputs = find_large_gaps_and_clip(outputs[0][~new_goods][chosen_ones],
-                                               outputs[1][~new_goods][chosen_ones],
-                                               outputs[2][~new_goods][chosen_ones],
-                                               outputs[3][~new_goods][chosen_ones],
-                                               outputs[4][~new_goods][chosen_ones],
-                                               outputs[5][~new_goods][chosen_ones],
-                                               outputs[6][~new_goods][chosen_ones])
-
-            if len(outputs[0]) > 0:
-                new_goods = np.logical_and(outputs[-3] >= slen,
-                                           np.floor(outputs[-2]) <= gp_tol)
-                flut = np.concatenate((flut, outputs[0][new_goods]))
-                if outputs[1].ndim > 1:
-                    dummy1 = np.empty((outputs[1][new_goods].shape[0],), dtype='O')
-                    for n, vals in enumerate(outputs[1][new_goods]):
-                        dummy1[n] = vals
-                    idxs = np.concatenate((idxs[~chosen_ones], dummy1))
-                    dummy2 = np.empty((outputs[2][new_goods].shape[0],), dtype='O')
-                    for n, vals in enumerate(outputs[2][new_goods]):
-                        dummy2[n] = vals
-                    # dummy2[0] = outputs[2][0, ...]
-                    didx = np.concatenate((didx, dummy2))
+                    if ngoods > 0:
+                        idxs = np.concatenate((idxs[~chosen_ones], outputs[1][new_goods]))
+                        didx = np.concatenate((didx[~chosen_ones], outputs[2][new_goods]))
+                    else:
+                        idxs = idxs[~chosen_ones]
+                        didx = didx[~chosen_ones]
+                if ngoods > 0:
+                    adep = np.concatenate((adep[~chosen_ones], outputs[3][new_goods]))
+                    dcover = np.concatenate((dcover[~chosen_ones], outputs[4][new_goods]))
+                    ngaps = np.concatenate((ngaps[~chosen_ones], outputs[5][new_goods]))
+                    gapmax = np.concatenate((gapmax[~chosen_ones], outputs[6][new_goods]))
                 else:
-                    idxs = np.concatenate((idxs, outputs[1][new_goods]))
-                    didx = np.concatenate((didx, outputs[2][new_goods]))
-                adep = np.concatenate((adep, outputs[3][new_goods]))
-                dcover = np.concatenate((dcover, outputs[4][new_goods]))
-                ngaps = np.concatenate((ngaps, outputs[5][new_goods]))
-                gapmax = np.concatenate((gapmax, outputs[6][new_goods]))
+                    adep = adep[~chosen_ones]
+                    dcover = dcover[~chosen_ones]
+                    ngaps = ngaps[~chosen_ones]
+                    gapmax = gapmax[~chosen_ones]
+
+                # and again on the leftovers:
+                gs_tol = gs_tol - .25 * gs_tol_orig  # [15., 10., 5.]
+                chosen_ones = np.logical_and(outputs[5][~new_goods] > gp_tol,
+                                             outputs[4][~new_goods] >= slen)
+                if np.any(chosen_ones):
+                    outputs = find_large_gaps_and_clip(outputs[0][~new_goods][chosen_ones],
+                                                       outputs[1][~new_goods][chosen_ones],
+                                                       outputs[2][~new_goods][chosen_ones],
+                                                       outputs[3][~new_goods][chosen_ones],
+                                                       outputs[4][~new_goods][chosen_ones],
+                                                       outputs[5][~new_goods][chosen_ones],
+                                                       outputs[6][~new_goods][chosen_ones])
+
+                    if len(outputs[0]) > 0:
+                        print("inner if of 1st")
+                        new_goods = np.logical_and(outputs[-3] >= slen,
+                                                   np.floor(outputs[-2]) <= gp_tol)
+                        ngoods = np.count_nonzero(new_goods)
+                        if ngoods > 0:
+                            flut = np.concatenate((flut, outputs[0][new_goods]))
+                            if outputs[1].ndim > 1:
+                                dummy1 = np.empty((outputs[1][new_goods].shape[0],), dtype='O')
+                                for n, vals in enumerate(outputs[1][new_goods]):
+                                    dummy1[n] = vals
+                                idxs = np.concatenate((idxs, dummy1))
+                                dummy2 = np.empty((outputs[2][new_goods].shape[0],), dtype='O')
+                                for n, vals in enumerate(outputs[2][new_goods]):
+                                    dummy2[n] = vals
+                                # dummy2[0] = outputs[2][0, ...]
+                                didx = np.concatenate((didx, dummy2))
+                            else:
+                                idxs = np.concatenate((idxs, outputs[1][new_goods]))
+                                didx = np.concatenate((didx, outputs[2][new_goods]))
+                            adep = np.concatenate((adep, outputs[3][new_goods]))
+                            dcover = np.concatenate((dcover, outputs[4][new_goods]))
+                            ngaps = np.concatenate((ngaps, outputs[5][new_goods]))
+                            gapmax = np.concatenate((gapmax, outputs[6][new_goods]))
+
+
+            else:
+                gs_tol = gs_tol - .25 * gs_tol_orig  # [15., 10., 5.]
+                chosen_ones = np.logical_and(ngaps > gp_tol, dcover >= slen)
+                if np.any(chosen_ones):
+                    outputs = find_large_gaps_and_clip(flut[chosen_ones],
+                                                       idxs[chosen_ones],
+                                                       didx[chosen_ones],
+                                                       adep[chosen_ones],
+                                                       dcover[chosen_ones],
+                                                       ngaps[chosen_ones],
+                                                       gapmax[chosen_ones])
+
+                    if len(outputs[0]) > 0:
+                        print("2nd if")
+                        new_goods = np.logical_and(outputs[-3] >= slen,
+                                                   np.round(outputs[-2]) <= gp_tol)
+                        ngoods = np.count_nonzero(new_goods)
+                        if ngoods > 0:
+                            flut = np.concatenate((flut[~chosen_ones], outputs[0][new_goods]))
+                        else:
+                            flut = flut[~chosen_ones]
+                        if outputs[1].ndim > 1:
+                            dummy1 = np.empty((outputs[1][new_goods].shape[0],), dtype='O')
+                            for n, vals in enumerate(outputs[1][new_goods]):
+                                dummy1[n] = vals
+                            idxs = np.concatenate((idxs[~chosen_ones], dummy1))
+                            dummy2 = np.empty((outputs[2][new_goods].shape[0],), dtype='O')
+                            for n, vals in enumerate(outputs[2][new_goods]):
+                                dummy2[n] = vals
+                            didx = np.concatenate((didx[~chosen_ones], dummy2))
+                        else:
+                            if ngoods > 0:
+                                idxs = np.concatenate((idxs[~chosen_ones], outputs[1][new_goods]))
+                                didx = np.concatenate((didx[~chosen_ones], outputs[2][new_goods]))
+                            else:
+                                idxs = idxs[~chosen_ones]
+                                didx = didx[~chosen_ones]
+                        if ngoods > 0:
+                            adep = np.concatenate((adep[~chosen_ones], outputs[3][new_goods]))
+                            dcover = np.concatenate((dcover[~chosen_ones], outputs[4][new_goods]))
+                            ngaps = np.concatenate((ngaps[~chosen_ones], outputs[5][new_goods]))
+                            gapmax = np.concatenate((gapmax[~chosen_ones], outputs[6][new_goods]))
+                        else:
+                            adep = adep[~chosen_ones]
+                            dcover = dcover[~chosen_ones]
+                            ngaps = ngaps[~chosen_ones]
+                            gapmax = gapmax[~chosen_ones]
 
 
         # subset again the list based on the update info:
-        gs_tol = 20.
+        gs_tol = gs_tol_orig
         sidx = np.logical_and(dcover >= slen, ngaps <= gp_tol)
         sidx = np.logical_and(sidx, gapmax <= gs_tol)
         proc_segs_list = []
