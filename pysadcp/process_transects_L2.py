@@ -375,17 +375,14 @@ def find_large_gaps_and_clip(flut, idxs, didx, adep, dcover, nngaps,
 
     if np.any(ngap_max <= gs_tol) and len(new_flut) > 0:
         combo_flut = np.concatenate((new_flut, flut[ngap_max <= gs_tol]))
-        if len(new_idxs) == 1:
-            new_idxs_arr = np.empty((1,), dtype='object')
-            new_didx_arr = np.empty((1,), dtype='object')
-            new_idxs_arr[0] = new_idxs[0]
-            new_didx_arr[0] = new_didx[0]
-            combo_idxs = np.concatenate((new_idxs_arr, idxs[ngap_max <= gs_tol]))
-            combo_didx = np.concatenate((new_didx_arr, didx[ngap_max <= gs_tol]))
-        else:
-            print(len(new_idxs), new_idxs[0].shape, idxs[ngap_max <= gs_tol].shape, idxs[ngap_max <= gs_tol][0].shape)
-            combo_idxs = np.concatenate((new_idxs, idxs[ngap_max <= gs_tol]))
-            combo_didx = np.concatenate((new_didx, didx[ngap_max <= gs_tol]))
+        new_idxs_arr = np.empty((len(new_idxs),), dtype='object')
+        new_didx_arr = np.empty((len(new_didx),), dtype='object')
+        for n in range(len(new_didx)):
+            new_idxs_arr[n] = new_idxs[n]
+            new_didx_arr[n] = new_didx[n]
+
+        combo_idxs = np.concatenate((new_idxs_arr, idxs[ngap_max <= gs_tol]))
+        combo_didx = np.concatenate((new_didx_arr, didx[ngap_max <= gs_tol]))
         combo_adep = np.concatenate((new_adep, adep[ngap_max <= gs_tol]))
         combo_dcover = np.concatenate((new_dcover, dcover[ngap_max <= gs_tol]))
         combo_ngaps = np.concatenate((new_ngaps, nngaps[ngap_max <= gs_tol]))
