@@ -6,6 +6,7 @@
 import numpy as np
 import os
 import re
+import fnmatch
 from pycurrents.data.navcalc import lonlat_inside_km_radius
 from pycurrents.data.navcalc import great_circle_distance
 from pycurrents.codas import get_txy
@@ -211,6 +212,24 @@ def find_most_common_position(lons, lats, darad=.05):
 
 
 def convert_lonEW_to_lonE(lon):
+    """
+    Summary line.
+
+    Extended description of function.
+
+    Parameters
+    ----------
+    arg1 : int
+        Description of arg1
+    arg2 : str
+        Description of arg2
+
+    Returns
+    -------
+    int
+        Description of return value
+
+    """
     if np.any(lon < 0.):
         if np.isscalar(lon) is True:
             return lon + 360.
@@ -449,6 +468,19 @@ def fixed_heading_inds(atrandata, heading_diff_crit=15., len_crit=10):
     # split_heading_len = np.asarray([len(shd) for shd in split_headings])
 
     return inds
+
+
+def directory_crawl_to_dblist(path):
+    dbslist = []
+    parent_dir = os.path.split(path)[0]
+    for root, dirnames, filenames in os.walk(parent_dir):
+        if len(fnmatch.filter(filenames, '*dir.blk')) > 0:
+            for filename in fnmatch.filter(filenames, '*dir.blk'):
+                dbslist.append(os.path.join(root, filename[:-7]))
+        elif len(fnmatch.filter(filenames, '*long.nc')) > 0:
+            for filename in fnmatch.filter(filenames, '*long.nc'):
+                dbslist.append(os.path.join(root, filename))
+    return dbslist
 
 
 def main():

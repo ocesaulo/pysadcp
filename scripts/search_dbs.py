@@ -30,6 +30,7 @@ from pysadcp import find_most_common_position
 from pysadcp import convert_lonEW_to_lonE
 from pysadcp import convert_lonE_to_lonEW
 from pysadcp.pysadcp import read_nav_from_db_list
+from pysadcp.pysadcp import directory_crawl_to_dblist
 from pysadcp.process_codas_dbs_L1 import load_dbs_list
 from shapely.geometry import Point
 from shapely.geometry.polygon import Polygon
@@ -38,6 +39,9 @@ from shapely.geometry.polygon import Polygon
 # define bounding box / area:
 lons_vect = [-119.18, -119.35, -117.89, -117.68, -119.18]
 lats_vect = [34.1, 33.85, 33.078, 33.43, 34.1]
+
+lsl, rsl = -125., -70.
+tsl, bsl = -5., -25.
 
 # custom functions?
 def check_transect_within_pol(lons_vect, lats_vect, nav_data, crit=100):
@@ -61,6 +65,17 @@ def check_transect_within_pol(lons_vect, lats_vect, nav_data, crit=100):
         return False
 
 
+def check_transect_within_square(lsl, rsl, tsl, bsl, nav_data, crit=100):
+    tlon, tlat = nav_data.lon.compressed(), nav_data.lat.compressed()
+    ila = np.logical_and(tlat >= bsl, tlat <= tsl)
+    ilo = np.logical_and(tlon >= lsl, tlon <= rsl)
+    idxs = np.logical_and(ila, ilo)  # valid nav indices
+    if np.count_nonzero(idxs) >= crit:
+        return True
+    else:
+        return False
+
+
 def read_nav_from_db_list(database):
     return nav_data
 
@@ -79,7 +94,7 @@ def progressbar(it, prefix="", size=60, out=sys.stdout): # Python3.3+
     print("\n", flush=True, file=out)
 
 
-def search_db_list(databases, N=1):
+def search_db_list(databases, N=1, dirty_check=False):
 
     dpassed = []
     dfailed = []
@@ -113,11 +128,15 @@ def search_db_list(databases, N=1):
             year = dataxy.yearbase
             month = dataxy.ymdhms[0, 1]
 
-            check1 = check_transect_within_pol(lons_vect, lats_vect,
-                                               dataxy, crit=N)
+            if dirty_check:
+                check1 = check_transect_within_square(lsl, rsl, tsl, bsl,
+                                                      dataxy, crit=N)
+            else:
+                check1 = check_transect_within_pol(lons_vect, lats_vect,
+                                                   dataxy, crit=N)
             checks = check1
 
-            if checks and  '.ignore' not in d:
+            if checks and '.ignore' not in d:
                 print(d + ' sampled within region')
 
                 dpassed.append(d)
@@ -134,14 +153,14 @@ def search_db_list(databases, N=1):
                     cruise_id, instru_id, vessel_id, sac_id = read_meta_from_bft(bftfile)
                     cruise_ids.append(cruise_id)
                     instru_ids.append(instru_id)
-                    vessel_ids.append(instru_id)
-                    sac_ids.append(instru_id)
+                    vessel_ids.append(vessel_id)
+                    sac_ids.append(sac_id)
                 elif os.path.exists(dbinfo_file):
                     cruise_id, instru_id, vessel_id = read_meta_from_dbinfo(dbinfo_file)
                     cruise_ids.append(cruise_id)
                     instru_ids.append(instru_id)
-                    vessel_ids.append(instru_id)
-                    sac_ids.append('None/UH?')
+                    vessel_ids.append(vessel_id)
+                    sac_ids.append('None/R2R repo?')
                 else:
                     print('No meta data file found!')
                     cruise_ids.append('unknown_no_metafile')
