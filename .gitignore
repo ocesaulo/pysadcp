@@ -30,6 +30,9 @@ docs/build/
 # Editor settings
 .vscode/
 
+# Notebook checkpoints
+.ipynb_checkpoints/
+
 *.zip
 # *.mat   # we might want other .mat files for tests
 # *.m     # and we want .m files for generating test data
