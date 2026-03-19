@@ -16,7 +16,7 @@ That script will:
 
 1. create or update the conda environment defined in ``environment.dev.yml``;
 2. build and install CODAS3 into that environment with ``--python_env``;
-3. install ``adcpcode/programs/pycurrents`` in editable mode;
+3. install pycurrents in editable mode (if available in this checkout);
 4. install this repository in editable mode.
 
 After that, changes under ``pysadcp/`` are picked up immediately by the active
@@ -65,9 +65,10 @@ Representative cases in the smoke script are:
 Notes
 -----
 
-The repo vendors pycurrents and CODAS3 source under ``adcpcode/programs``.
-This workflow uses those vendored copies so code changes in this repo can be
-tested without needing a separate external checkout.
+The development workflow assumes that CODAS3 and pycurrents are available in
+the active conda environment. The bootstrap script installs them so code
+changes in this repo can be tested without needing a separate external
+checkout of those projects.
 
 If you rebuild CODAS3 or pycurrents C extensions after changing their source,
 rerun::

@@ -36,8 +36,15 @@ def main() -> None:
     sample_db = sample_db_dir / "02549" / "02549"
     sample_nc = sample_db_dir / "02549" / "02549_long.nc"
     output_dir = args.output_dir.resolve()
+    tmp_root = repo_root / ".tmp"
 
     if output_dir.exists():
+        try:
+            output_dir.relative_to(tmp_root)
+        except ValueError:
+            raise ValueError(
+                f"Refusing to delete output directory outside of {tmp_root}: {output_dir}"
+            )
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
 
@@ -81,6 +88,12 @@ def main() -> None:
         print(f"{case['name']}: transects={len(lut)} stations={len(ts_lut)}")
 
     if not args.keep_output:
+        try:
+            output_dir.relative_to(tmp_root)
+        except ValueError:
+            raise ValueError(
+                f"Refusing to delete output directory outside of {tmp_root}: {output_dir}"
+            )
         shutil.rmtree(output_dir)
 
 

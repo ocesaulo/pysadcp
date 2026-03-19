@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 
 def test_read_meta_from_bft_parses_sample_metadata(sample_bft: Path):
     pytest.importorskip("pycurrents")

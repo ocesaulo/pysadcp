@@ -23,7 +23,7 @@ def test_run_params_discovers_inputs(
     sample_long_nc: Path,
     tmp_path: Path,
 ):
-    pytest.importorskip("pycurrents")
+    pytest.importorskip("pycurrents.codas")
     from pysadcp.process_codas_dbs_L1 import RunParams
 
     source = source_factory(sample_db, sample_db_dir, sample_long_nc)
@@ -34,7 +34,7 @@ def test_run_params_discovers_inputs(
 
 
 def test_loop_proc_dbs_smoke_runs_on_sample_database(sample_db: Path):
-    pytest.importorskip("pycurrents")
+    pytest.importorskip("pycurrents.codas")
     from pysadcp.process_codas_dbs_L1 import loop_proc_dbs
 
     lut, ts_lut = loop_proc_dbs([str(sample_db)], 3.0, 2.0, 50.0, 6.0, 0.2, 0.5)
@@ -47,7 +47,7 @@ def test_loop_proc_dbs_smoke_runs_on_sample_database(sample_db: Path):
 
 
 def test_loop_proc_dbs_handles_stricter_thresholds(sample_db: Path):
-    pytest.importorskip("pycurrents")
+    pytest.importorskip("pycurrents.codas")
     from pysadcp.process_codas_dbs_L1 import loop_proc_dbs
 
     lut, ts_lut = loop_proc_dbs([str(sample_db)], 4.0, 1.0, 100.0, 8.0, 0.1, 0.4)

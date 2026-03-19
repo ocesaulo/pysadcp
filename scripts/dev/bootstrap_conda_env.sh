@@ -8,6 +8,18 @@ ENV_FILE="$REPO_ROOT/environment.dev.yml"
 CODAS_DIR="$REPO_ROOT/adcpcode/programs/codas3"
 PYCURRENTS_DIR="$REPO_ROOT/adcpcode/programs/pycurrents"
 
+if [ ! -d "$CODAS_DIR" ]; then
+    echo "Error: CODAS3 sources not found at: $CODAS_DIR" >&2
+    echo "Please ensure vendored CODAS3 sources are available (e.g., via git submodules or a full repository checkout) before running this script." >&2
+    exit 1
+fi
+
+if [ ! -d "$PYCURRENTS_DIR" ]; then
+    echo "Error: pycurrents sources not found at: $PYCURRENTS_DIR" >&2
+    echo "Please ensure vendored pycurrents sources are available (e.g., via git submodules or a full repository checkout) before running this script." >&2
+    exit 1
+fi
+
 if ! command -v conda >/dev/null 2>&1; then
     echo "conda was not found on PATH"
     exit 1
